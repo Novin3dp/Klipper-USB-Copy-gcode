@@ -13,7 +13,7 @@ Insert a USB flash drive containing G-code files and the system automatically:
 - Preserves the USB folder structure.
 - Detects new files and re-sliced/updated files.
 - Uploads files through Moonraker `/server/files/upload`.
-- Shows transfer progress through a KlipperScreen prompt.
+- Shows transfer progress through a KlipperScreen or HelixScreen action prompt.
 - Optionally beeps when the transfer finishes.
 - Cleans up and unmounts the USB drive on exit.
 
@@ -89,7 +89,7 @@ To reinstall from an already copied folder, simply run `bash install.sh` again. 
 - KlipperScreen or HelixScreen (Klipper action-prompt support is used for progress popups)
 - Python 3 (already present on normal Klipper / CB1 images)
 - systemd and udev
-- `[display_status]` and `[respond]` in `printer.cfg` for KlipperScreen prompts
+- `[display_status]` and `[respond]` available through `printer.cfg` or its included configuration files for progress prompts
 - If Moonraker uses `trusted_clients`, `127.0.0.1` must be trusted
 
 The Moonraker client is implemented with Python's standard library, including streaming multipart upload, so **curl is not required**.
@@ -221,7 +221,7 @@ Moonraker/Klipper may not be ready yet, especially during boot. Reconnect the US
 
 ### Popup does not appear
 
-Verify `[respond]` is present in `printer.cfg`. Older KlipperScreen versions may not support the required client prompt behavior.
+Verify `[respond]` is loaded by Klipper through `printer.cfg` or an included file. Older KlipperScreen versions may not support the required client prompt behavior.
 
 ### Thumbnails are missing
 
