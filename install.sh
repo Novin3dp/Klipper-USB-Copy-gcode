@@ -135,16 +135,7 @@ fi
 MCFG="$KLIPPER_HOME/printer_data/config/moonraker.conf"
 if [[ -f "$MCFG" ]] && grep -q 'trusted_clients' "$MCFG"; then
     # Accept loopback CIDRs and all-IPv4 trust ranges that include 127.0.0.1.
-    if ! grep -Eq '^[[:space:]]*(127\.0\.0\.1|127\.0\.0\.0/8|0\.0\.0\.0/0)([[:space:]]*(#.*)?)?
-
-echo
-echo "============================================"
-echo "  Installation complete."
-echo "  No package manager or network was used."
-echo "  Plug in a USB drive to test."
-echo "  Log: tail -f /var/log/usb-gcode-copy.log"
-echo "============================================"
- "$MCFG"; then
+    if ! grep -Eq '^[[:space:]]*(127\.0\.0\.1|127\.0\.0\.0/8|0\.0\.0\.0/0)([[:space:]]*(#.*)?)?$' "$MCFG"; then
         echo
         echo "!! moonraker.conf has trusted_clients but no entry covering 127.0.0.1."
         echo "   Local uploads may fail with HTTP 401/403."
