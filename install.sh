@@ -9,12 +9,17 @@ echo "  Novin3dp USB G-code Auto Copy installer"
 echo "  Offline-first / no package downloads"
 echo "============================================"
 
-if [[ "$(id -u)" -eq 0 ]]; then
-    echo "Run this installer as the normal Klipper user (for example: biqu), not root."
-    exit 1
-fi
+# Support both the classic CB1 non-root installer and FlyOS, where Klipper
+# commonly runs as root and its data lives under /root/printer_data.
+as_root() {
+    if [[ "$(id -u)" -eq 0 ]]; then
+        "$@"
+    else
+        sudo "$@"
+    fi
+}
 
-for cmd in sudo python3 systemctl udevadm; do
+for cmd in python3 systemctl udevadm; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
         echo "Required command is missing: $cmd"
         echo "No packages were installed. This installer does not download dependencies."
@@ -22,37 +27,54 @@ for cmd in sudo python3 systemctl udevadm; do
     fi
 done
 
-echo "→ Administrator permission is required for system files."
-echo "  Enter the Linux password for user '$USER' (password typing is hidden)."
-if ! sudo -v; then
-    echo "ERROR: sudo authentication failed. Check the Linux account password and sudo permissions."
-    exit 1
+if [[ "$(id -u)" -ne 0 ]]; then
+    if ! command -v sudo >/dev/null 2>&1; then
+        echo "Required command is missing: sudo"
+        exit 1
+    fi
+    echo "→ Administrator permission is required for system files."
+    echo "  Enter the Linux password for user '$USER' (password typing is hidden)."
+    if ! sudo -v; then
+        echo "ERROR: sudo authentication failed. Check the Linux account password and sudo permissions."
+        exit 1
+    fi
 fi
 echo "  ✓ Administrator permission confirmed."
 
-# Detect the Klipper Linux user by finding printer_data/gcodes.
-KLIPPER_USER=""
+# Find the actual Klipper home instead of assuming it is under /home.
+KLIPPER_HOME=""
+CANDIDATES=()
+if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != "root" ]]; then
+    CANDIDATES+=("/home/$SUDO_USER")
+fi
+if [[ -n "${HOME:-}" ]]; then
+    CANDIDATES+=("${HOME%/}")
+fi
+CANDIDATES+=("/root")
 for user_home in /home/*/; do
-    if [[ -d "${user_home}printer_data/gcodes" ]]; then
-        KLIPPER_USER="$(basename "$user_home")"
+    [[ -d "$user_home" ]] && CANDIDATES+=("${user_home%/}")
+done
+
+for candidate in "${CANDIDATES[@]}"; do
+    if [[ -n "$candidate" && -d "$candidate/printer_data/gcodes" ]]; then
+        KLIPPER_HOME="$candidate"
         break
     fi
 done
 
-if [[ -z "$KLIPPER_USER" ]]; then
-    KLIPPER_USER="${SUDO_USER:-$USER}"
-fi
-
-if [[ ! -d "/home/$KLIPPER_USER/printer_data/gcodes" ]]; then
-    echo "Could not find printer_data/gcodes for '$KLIPPER_USER'."
-    read -r -p "Enter the Klipper username manually: " KLIPPER_USER
-    [[ -d "/home/$KLIPPER_USER/printer_data/gcodes" ]] || {
-        echo "Directory /home/$KLIPPER_USER/printer_data/gcodes does not exist."
+if [[ -z "$KLIPPER_HOME" ]]; then
+    echo "Could not automatically find printer_data/gcodes."
+    read -r -p "Enter the Klipper home directory (for example /root): " KLIPPER_HOME
+    KLIPPER_HOME="${KLIPPER_HOME%/}"
+    [[ -d "$KLIPPER_HOME/printer_data/gcodes" ]] || {
+        echo "Directory $KLIPPER_HOME/printer_data/gcodes does not exist."
         exit 1
     }
 fi
 
+KLIPPER_USER="$(basename "$KLIPPER_HOME")"
 echo "→ Klipper user: $KLIPPER_USER"
+echo "→ Klipper home: $KLIPPER_HOME"
 echo "→ Python: $(python3 --version)"
 echo "→ Checking local USB filesystem support..."
 
@@ -74,27 +96,32 @@ else
 fi
 
 echo "→ Installing project files (no apt, no internet access)..."
-sudo install -d -m 755 /usr/local/bin /usr/local/lib
-sudo install -m 755 "$SRC_DIR/usb-gcode-copy.sh" /usr/local/bin/usb-gcode-copy.sh
-sudo install -m 755 "$SRC_DIR/usb-gcode-copy-http.py" /usr/local/lib/usb-gcode-copy-http.py
-sudo install -m 644 "$SRC_DIR/usb-gcode-copy@.service" /etc/systemd/system/usb-gcode-copy@.service
-sudo install -m 644 "$SRC_DIR/99-usb-gcode.rules" /etc/udev/rules.d/99-usb-gcode.rules
+as_root install -d -m 755 /usr/local/bin /usr/local/lib
+as_root install -m 755 "$SRC_DIR/usb-gcode-copy.sh" /usr/local/bin/usb-gcode-copy.sh
+as_root install -m 755 "$SRC_DIR/usb-gcode-copy-http.py" /usr/local/lib/usb-gcode-copy-http.py
+as_root install -m 644 "$SRC_DIR/usb-gcode-copy@.service" /etc/systemd/system/usb-gcode-copy@.service
+as_root install -m 644 "$SRC_DIR/99-usb-gcode.rules" /etc/udev/rules.d/99-usb-gcode.rules
 
-sudo sed -i "s|^USER_NAME=.*|USER_NAME=\"$KLIPPER_USER\"|" /usr/local/bin/usb-gcode-copy.sh
+as_root sed -i \
+    -e "s|^USER_NAME=.*|USER_NAME=\"$KLIPPER_USER\"|" \
+    -e "s|^USER_HOME=.*|USER_HOME=\"$KLIPPER_HOME\"|" \
+    /usr/local/bin/usb-gcode-copy.sh
 
-sudo install -d -m 755 /var/lib/usb-gcode-copy /media/usbgcode
-sudo touch /var/lib/usb-gcode-copy/manifest /var/log/usb-gcode-copy.log
-sudo chmod 644 /var/lib/usb-gcode-copy/manifest /var/log/usb-gcode-copy.log
+as_root install -d -m 755 /var/lib/usb-gcode-copy /media/usbgcode
+as_root touch /var/lib/usb-gcode-copy/manifest /var/log/usb-gcode-copy.log
+as_root chmod 644 /var/lib/usb-gcode-copy/manifest /var/log/usb-gcode-copy.log
 
-sudo systemctl daemon-reload
-sudo udevadm control --reload-rules
-sudo udevadm trigger --subsystem-match=block --action=add >/dev/null 2>&1 || true
+as_root systemctl daemon-reload
+as_root udevadm control --reload-rules
+as_root udevadm trigger --subsystem-match=block --action=add >/dev/null 2>&1 || true
 
-CFG="/home/$KLIPPER_USER/printer_data/config/printer.cfg"
+CFG="$KLIPPER_HOME/printer_data/config/printer.cfg"
 NEED=""
 if [[ -f "$CFG" ]]; then
-    grep -qE '^[[:space:]]*\[display_status\]' "$CFG" || NEED="$NEED [display_status]"
-    grep -qE '^[[:space:]]*\[respond\]' "$CFG" || NEED="$NEED [respond]"
+    # Klipper configurations often provide these sections through mainsail.cfg
+    # or fluidd.cfg included from printer.cfg.
+    grep -RqsE '^[[:space:]]*\[display_status\]' "$(dirname "$CFG")" || NEED="$NEED [display_status]"
+    grep -RqsE '^[[:space:]]*\[respond\]' "$(dirname "$CFG")" || NEED="$NEED [respond]"
 else
     echo "!! printer.cfg was not found at $CFG"
 fi
@@ -105,11 +132,21 @@ if [[ -n "$NEED" ]]; then
     echo "   Add the missing sections (or confirm they are supplied by included files) and run FIRMWARE_RESTART."
 fi
 
-MCFG="/home/$KLIPPER_USER/printer_data/config/moonraker.conf"
+MCFG="$KLIPPER_HOME/printer_data/config/moonraker.conf"
 if [[ -f "$MCFG" ]] && grep -q 'trusted_clients' "$MCFG"; then
-    if ! grep -q '127\.0\.0\.1' "$MCFG"; then
+    # Accept loopback CIDRs and all-IPv4 trust ranges that include 127.0.0.1.
+    if ! grep -Eq '^[[:space:]]*(127\.0\.0\.1|127\.0\.0\.0/8|0\.0\.0\.0/0)([[:space:]]*(#.*)?)?
+
+echo
+echo "============================================"
+echo "  Installation complete."
+echo "  No package manager or network was used."
+echo "  Plug in a USB drive to test."
+echo "  Log: tail -f /var/log/usb-gcode-copy.log"
+echo "============================================"
+ "$MCFG"; then
         echo
-        echo "!! moonraker.conf has trusted_clients but no 127.0.0.1 entry."
+        echo "!! moonraker.conf has trusted_clients but no entry covering 127.0.0.1."
         echo "   Local uploads may fail with HTTP 401/403."
     fi
 fi
