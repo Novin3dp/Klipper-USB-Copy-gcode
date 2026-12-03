@@ -4,6 +4,7 @@
 set -u
 
 USER_NAME="__KLIPPER_USER__"
+USER_HOME="__KLIPPER_HOME__"
 SUBDIR="USB"
 MOONRAKER="http://127.0.0.1:7125"
 MNT="/media/usbgcode"
@@ -16,7 +17,7 @@ SETTLE=3
 BEEP_GPIO=""
 EXTENSIONS=(gcode gco gc g ufp bgcode)
 
-GCODE_ROOT="/home/$USER_NAME/printer_data/gcodes"
+GCODE_ROOT="$USER_HOME/printer_data/gcodes"
 GCODE_DIR="$GCODE_ROOT/$SUBDIR"
 MANIFEST="$STATE_DIR/manifest"
 DEV="/dev/${1#/dev/}"
@@ -145,8 +146,86 @@ while IFS= read -r -d '' f; do
     mtime=$(stat -c%Y "$f")
     rec=$(manifest_get "$rel")
     dst="$GCODE_DIR/$rel"
+    rec_size=""
+    rec_mtime=""
+    if [ -n "$rec" ]; then
+        IFS=
+    if [ -f "$dst" ]; then
+        UPD=$((UPD+1))
+    else
+        NEW=$((NEW+1))
+    fi
+    SRC+=("$f")
+    REL+=("$rel")
+done < <(find "$MNT" -type f \( "${FIND_EXPR[@]}" \) -print0)
 
-    if [ -f "$dst" ] && [ "$rec" = "$size\t$mtime" ]; then
+N="${#SRC[@]}"
+log "To transfer: $N (new: $NEW, updated: $UPD) unchanged: $UNCHANGED"
+
+if [ "$N" -eq 0 ]; then
+    popup "ℹ️ No new or updated G-code files found." "OK"
+    sleep 6
+    popup_end
+    exit 0
+fi
+
+popup "💾 $(bar 0)  0/$N"
+OK=0
+FAILED=""
+i=0
+
+for idx in "${!SRC[@]}"; do
+    f="${SRC[$idx]}"
+    rel="${REL[$idx]}"
+    i=$((i+1))
+    base="$(basename "$rel")"
+    reldir="$(dirname "$rel")"
+
+    if [ "$reldir" = "." ]; then
+        upath="$SUBDIR"
+    else
+        upath="$SUBDIR/$reldir"
+    fi
+
+    progress "💾 $(bar $(((i-1)*100/N)))  $i/$N"
+    log "uploading: $rel"
+
+    code=$(python3 "$HTTP_HELPER" upload "$MOONRAKER" "$upath" "$f" /tmp/usbup.out 2>/dev/null) || true
+
+    if [ "$code" = "201" ] || [ "$code" = "200" ]; then
+        OK=$((OK+1))
+        manifest_set "$rel" "$(stat -c%s "$f")" "$(stat -c%Y "$f")"
+        log "  ok"
+    else
+        FAILED="$FAILED $base"
+        log "  FAILED (http ${code:-000}): $(head -c 300 /tmp/usbup.out 2>/dev/null)"
+    fi
+done
+
+sync
+progress "✅ $(bar 100)  $N/$N"
+cleanup
+trap - EXIT
+log "Done. Uploaded $OK/$N"
+beep
+
+sleep 1
+popup_end
+if [ "$OK" = "$N" ]; then
+    popup "✅ $OK file(s) copied. 🔌 You can remove the USB drive." "OK"
+else
+    popup "⚠️ $OK of $N copied. ❌ Failed:$FAILED" "OK"
+fi
+sleep 12
+popup_end
+exit 0
+\t' read -r rec_size rec_mtime <<< "$rec"
+    fi
+
+    # Compare the manifest fields separately. A literal "\\t" in a Bash
+    # double-quoted string is not an actual tab and caused unchanged files
+    # to be uploaded again on every USB insertion.
+    if [ -f "$dst" ] && [ "$rec_size" = "$size" ] && [ "$rec_mtime" = "$mtime" ]; then
         UNCHANGED=$((UNCHANGED+1))
         log "unchanged: $rel"
         continue
