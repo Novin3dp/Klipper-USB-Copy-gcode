@@ -1,6 +1,6 @@
 # Klipper USB G-code Auto Copy
 
-Automatic **G-code transfer from a USB flash drive to Klipper / Moonraker storage**, with KlipperScreen progress, thumbnail-aware uploads, folder preservation, and detection of new or updated files.
+Automatic **G-code transfer from a USB flash drive to Klipper / Moonraker storage**, with KlipperScreen or HelixScreen progress prompts, thumbnail-aware uploads, folder preservation, and detection of new or updated files.
 
 This project is designed for BIGTREETECH Pi / CB1 systems running Klipper, Moonraker and KlipperScreen. The installer is now **offline-first**: it does not run `apt-get update`, install packages, or access the internet.
 
@@ -25,11 +25,28 @@ Destination:
 
 ## Reference hardware
 
-Designed for:
+Originally designed for:
 
 - BIGTREETECH Pi v1.2 + CB1
 - MKS Robin Nano V3
 - MKS TS35 V2 + KlipperScreen
+
+The installer also supports the **Mellow FLY Mini Pad (H3 / FlyOS-Fast)** when Klipper runs under `/root/printer_data`. On this platform it installs as root, places G-code in `/root/printer_data/gcodes/USB/`, and uses HelixScreen's Klipper action-prompt support for transfer progress.
+
+## FLY Mini Pad installation
+
+On the FLY Mini Pad running FlyOS-Fast, SSH in as `root` and run:
+
+```bash
+cd /root
+git clone --depth 1 https://github.com/Novin3dp/Klipper-USB-Copy-gcode.git
+cd Klipper-USB-Copy-gcode
+bash install.sh
+```
+
+The installer detects `/root/printer_data/gcodes`, installs the udev rule and systemd service, and does not install packages or change printer configuration. The existing `[display_status]` and `[respond]` sections can be supplied by an included `mainsail.cfg`; the installer checks the configuration directory for these sections.
+
+Insert a USB drive after installation. G-code files are uploaded to `/root/printer_data/gcodes/USB/`. HelixScreen can display the transfer prompt because it supports Klipper's `action:prompt_*` messages.
 
 ## Offline installation (recommended)
 
@@ -68,7 +85,8 @@ To reinstall from an already copied folder, simply run `bash install.sh` again. 
 
 ## Requirements
 
-- Klipper + Moonraker + KlipperScreen
+- Klipper + Moonraker
+- KlipperScreen or HelixScreen (Klipper action-prompt support is used for progress popups)
 - Python 3 (already present on normal Klipper / CB1 images)
 - systemd and udev
 - `[display_status]` and `[respond]` in `printer.cfg` for KlipperScreen prompts
@@ -116,7 +134,7 @@ USB subdirectories are preserved by default.
 - Detects new and re-sliced/updated files
 - Skips unchanged files
 - Moonraker API upload for metadata/thumbnail processing
-- Live KlipperScreen progress popup
+- Live KlipperScreen / HelixScreen action-prompt progress popup
 - Popups suppressed while printing
 - Optional completion beep
 - Guaranteed cleanup/unmount with `trap`
