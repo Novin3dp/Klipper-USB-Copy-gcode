@@ -155,6 +155,12 @@ while IFS= read -r -d '' f; do
     # Compare manifest fields separately. A literal backslash-t in a
     # Bash double-quoted string is not an actual tab, so the old comparison
     # caused unchanged files to be uploaded again on every USB insertion.
+    if [ -f "$dst" ] && [ "$rec_size" = "$size" ] && [ "$rec_mtime" = "$mtime" ]; then
+        UNCHANGED=$((UNCHANGED+1))
+        log "unchanged: $rel"
+        continue
+    fi
+
     if [ -f "$dst" ]; then
         UPD=$((UPD+1))
     else
