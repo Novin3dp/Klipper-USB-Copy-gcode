@@ -98,7 +98,8 @@ fi
 # Probe actual write access. FlyOS uses a read-only SquashFS root and
 # provides writable application storage under /data.
 can_write_dir() {
-    local dir="$1" probe="$1/.usb-gcode-copy-write-test.$"
+    local dir="$1"
+    local probe="$dir/.usb-gcode-copy-write-test-$(date +%s)-$RANDOM"
     as_root mkdir -p "$dir" >/dev/null 2>&1 || return 1
     if as_root touch "$probe" >/dev/null 2>&1; then
         as_root rm -f "$probe" >/dev/null 2>&1 || true
