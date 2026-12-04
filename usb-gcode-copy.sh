@@ -21,6 +21,8 @@ GCODE_ROOT="$USER_HOME/printer_data/gcodes"
 GCODE_DIR="$GCODE_ROOT/$SUBDIR"
 MANIFEST="$STATE_DIR/manifest"
 DEV="/dev/${1#/dev/}"
+SOURCE_DIR=""
+OWN_MOUNT=0
 
 mkdir -p "$STATE_DIR"
 touch "$MANIFEST"
@@ -79,7 +81,9 @@ beep() {
 }
 
 cleanup() {
-    mountpoint -q "$MNT" && umount "$MNT" && log "Unmounted $DEV"
+    if [ "$OWN_MOUNT" = "1" ] && mountpoint -q "$MNT"; then
+        umount "$MNT" && log "Unmounted $DEV"
+    fi
 }
 trap cleanup EXIT
 
@@ -97,19 +101,30 @@ if [ "$STATE" = "printing" ]; then
 fi
 
 [ -b "$DEV" ] || { log "ERROR: $DEV is not a block device"; exit 1; }
-mkdir -p "$MNT"
+EXISTING_MOUNT="$(findmnt -rn -S "$DEV" -o TARGET 2>/dev/null | head -n 1)"
 
-UID_N=$(id -u "$USER_NAME") || { log "ERROR: unknown user $USER_NAME"; exit 1; }
-GID_N=$(id -g "$USER_NAME")
-
-if mount -o ro,uid="$UID_N",gid="$GID_N" "$DEV" "$MNT" 2>/dev/null; then
-    log "Mounted $DEV at $MNT"
-elif mount -o ro "$DEV" "$MNT" 2>/dev/null; then
-    log "Mounted $DEV at $MNT (without uid/gid options)"
+if [ -n "$EXISTING_MOUNT" ] && mountpoint -q "$EXISTING_MOUNT"; then
+    SOURCE_DIR="$EXISTING_MOUNT"
+    OWN_MOUNT=0
+    log "Using existing OS mount: $DEV at $SOURCE_DIR"
 else
-    log "ERROR: failed to mount $DEV"
-    log "Check the USB filesystem driver (FAT32/exFAT/NTFS) and dmesg."
-    exit 1
+    mkdir -p "$MNT"
+
+    UID_N=$(id -u "$USER_NAME") || { log "ERROR: unknown user $USER_NAME"; exit 1; }
+    GID_N=$(id -g "$USER_NAME")
+
+    if mount -o ro,uid="$UID_N",gid="$GID_N" "$DEV" "$MNT" 2>/dev/null; then
+        log "Mounted $DEV at $MNT"
+    elif mount -o ro "$DEV" "$MNT" 2>/dev/null; then
+        log "Mounted $DEV at $MNT (without uid/gid options)"
+    else
+        log "ERROR: failed to mount $DEV"
+        log "Check the USB filesystem driver (FAT32/exFAT/NTFS) and dmesg."
+        exit 1
+    fi
+
+    SOURCE_DIR="$MNT"
+    OWN_MOUNT=1
 fi
 
 FIND_EXPR=()
@@ -137,7 +152,7 @@ UNCHANGED=0
 
 while IFS= read -r -d '' f; do
     if [ "$KEEP_STRUCTURE" = "1" ]; then
-        rel="${f#$MNT/}"
+        rel="${f#"$SOURCE_DIR"/}"
     else
         rel="$(basename "$f")"
     fi
@@ -168,88 +183,7 @@ while IFS= read -r -d '' f; do
     fi
     SRC+=("$f")
     REL+=("$rel")
-done < <(find "$MNT" -type f \( "${FIND_EXPR[@]}" \) -print0)
-
-N="${#SRC[@]}"
-log "To transfer: $N (new: $NEW, updated: $UPD) unchanged: $UNCHANGED"
-
-if [ "$N" -eq 0 ]; then
-    popup "ℹ️ No new or updated G-code files found." "OK"
-    sleep 6
-    popup_end
-    exit 0
-fi
-
-popup "💾 $(bar 0)  0/$N"
-OK=0
-FAILED=""
-i=0
-
-for idx in "${!SRC[@]}"; do
-    f="${SRC[$idx]}"
-    rel="${REL[$idx]}"
-    i=$((i+1))
-    base="$(basename "$rel")"
-    reldir="$(dirname "$rel")"
-
-    if [ "$reldir" = "." ]; then
-        upath="$SUBDIR"
-    else
-        upath="$SUBDIR/$reldir"
-    fi
-
-    progress "💾 $(bar $(((i-1)*100/N)))  $i/$N"
-    log "uploading: $rel"
-
-    code=$(python3 "$HTTP_HELPER" upload "$MOONRAKER" "$upath" "$f" /tmp/usbup.out 2>/dev/null) || true
-
-    if [ "$code" = "201" ] || [ "$code" = "200" ]; then
-        OK=$((OK+1))
-        manifest_set "$rel" "$(stat -c%s "$f")" "$(stat -c%Y "$f")"
-        log "  ok"
-    else
-        FAILED="$FAILED $base"
-        log "  FAILED (http ${code:-000}): $(head -c 300 /tmp/usbup.out 2>/dev/null)"
-    fi
-done
-
-sync
-progress "✅ $(bar 100)  $N/$N"
-cleanup
-trap - EXIT
-log "Done. Uploaded $OK/$N"
-beep
-
-sleep 1
-popup_end
-if [ "$OK" = "$N" ]; then
-    popup "✅ $OK file(s) copied. 🔌 You can remove the USB drive." "OK"
-else
-    popup "⚠️ $OK of $N copied. ❌ Failed:$FAILED" "OK"
-fi
-sleep 12
-popup_end
-exit 0
-\t' read -r rec_size rec_mtime <<< "$rec"
-    fi
-
-    # Compare the manifest fields separately. A literal "\\t" in a Bash
-    # double-quoted string is not an actual tab and caused unchanged files
-    # to be uploaded again on every USB insertion.
-    if [ -f "$dst" ] && [ "$rec_size" = "$size" ] && [ "$rec_mtime" = "$mtime" ]; then
-        UNCHANGED=$((UNCHANGED+1))
-        log "unchanged: $rel"
-        continue
-    fi
-
-    if [ -f "$dst" ]; then
-        UPD=$((UPD+1))
-    else
-        NEW=$((NEW+1))
-    fi
-    SRC+=("$f")
-    REL+=("$rel")
-done < <(find "$MNT" -type f \( "${FIND_EXPR[@]}" \) -print0)
+done < <(find "$SOURCE_DIR" -type f \( "${FIND_EXPR[@]}" \) -print0)
 
 N="${#SRC[@]}"
 log "To transfer: $N (new: $NEW, updated: $UPD) unchanged: $UNCHANGED"
