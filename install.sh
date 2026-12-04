@@ -19,7 +19,7 @@ as_root() {
     fi
 }
 
-for cmd in python3 systemctl udevadm; do
+for cmd in python3 systemctl udevadm findmnt mountpoint mount umount; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
         echo "Required command is missing: $cmd"
         echo "No packages were installed. This installer does not download dependencies."
@@ -95,21 +95,69 @@ else
     echo "  ! NTFS support not detected; use FAT32/exFAT or install NTFS support separately"
 fi
 
-echo "→ Installing project files (no apt, no internet access)..."
-as_root install -d -m 755 /usr/local/bin /usr/local/lib
-as_root install -m 755 "$SRC_DIR/usb-gcode-copy.sh" /usr/local/bin/usb-gcode-copy.sh
-as_root install -m 755 "$SRC_DIR/usb-gcode-copy-http.py" /usr/local/lib/usb-gcode-copy-http.py
-as_root install -m 644 "$SRC_DIR/usb-gcode-copy@.service" /etc/systemd/system/usb-gcode-copy@.service
-as_root install -m 644 "$SRC_DIR/99-usb-gcode.rules" /etc/udev/rules.d/99-usb-gcode.rules
+# Probe actual write access. FlyOS uses a read-only SquashFS root and
+# provides writable application storage under /data.
+can_write_dir() {
+    local dir="$1"
+    local probe="$dir/.usb-gcode-copy-write-test-$(date +%s)-$RANDOM"
+    as_root mkdir -p "$dir" >/dev/null 2>&1 || return 1
+    if as_root touch "$probe" >/dev/null 2>&1; then
+        as_root rm -f "$probe" >/dev/null 2>&1 || true
+        return 0
+    fi
+    return 1
+}
+
+if can_write_dir /usr/local/bin &&
+   can_write_dir /usr/local/lib &&
+   can_write_dir /var/lib &&
+   can_write_dir /var/log &&
+   can_write_dir /media; then
+    PLATFORM="standard"
+    BIN_DIR="/usr/local/bin"
+    LIB_DIR="/usr/local/lib"
+    STATE_DIR="/var/lib/usb-gcode-copy"
+    LOG_FILE="/var/log/usb-gcode-copy.log"
+    MOUNT_DIR="/media/usbgcode"
+    echo "→ Platform profile: standard Linux (BTT Pi / CB1)"
+elif can_write_dir /data; then
+    PLATFORM="flyos"
+    APP_DIR="/data/usb-gcode-copy"
+    BIN_DIR="$APP_DIR"
+    LIB_DIR="$APP_DIR"
+    STATE_DIR="$APP_DIR/state"
+    LOG_FILE="$APP_DIR/usb-gcode-copy.log"
+    MOUNT_DIR="$APP_DIR/mnt"
+    echo "→ Platform profile: read-only-root system with writable /data (FLY Mini Pad / FlyOS)"
+else
+    echo "ERROR: Standard paths are read-only and writable /data was not found."
+    exit 1
+fi
+
+SCRIPT_PATH="$BIN_DIR/usb-gcode-copy.sh"
+HTTP_HELPER_PATH="$LIB_DIR/usb-gcode-copy-http.py"
+SERVICE_FILE="/etc/systemd/system/usb-gcode-copy@.service"
+
+echo "→ Installing project files (offline; no apt or downloads)..."
+as_root install -d -m 755 "$BIN_DIR" "$LIB_DIR" "$STATE_DIR" "$MOUNT_DIR" /etc/systemd/system /etc/udev/rules.d
+as_root install -m 755 "$SRC_DIR/usb-gcode-copy.sh" "$SCRIPT_PATH"
+as_root install -m 755 "$SRC_DIR/usb-gcode-copy-http.py" "$HTTP_HELPER_PATH"
 
 as_root sed -i \
     -e "s|^USER_NAME=.*|USER_NAME=\"$KLIPPER_USER\"|" \
     -e "s|^USER_HOME=.*|USER_HOME=\"$KLIPPER_HOME\"|" \
-    /usr/local/bin/usb-gcode-copy.sh
+    -e "s|^MNT=.*|MNT=\"$MOUNT_DIR\"|" \
+    -e "s|^LOG=.*|LOG=\"$LOG_FILE\"|" \
+    -e "s|^STATE_DIR=.*|STATE_DIR=\"$STATE_DIR\"|" \
+    -e "s|^HTTP_HELPER=.*|HTTP_HELPER=\"$HTTP_HELPER_PATH\"|" \
+    "$SCRIPT_PATH"
 
-as_root install -d -m 755 /var/lib/usb-gcode-copy /media/usbgcode
-as_root touch /var/lib/usb-gcode-copy/manifest /var/log/usb-gcode-copy.log
-as_root chmod 644 /var/lib/usb-gcode-copy/manifest /var/log/usb-gcode-copy.log
+as_root install -m 644 "$SRC_DIR/usb-gcode-copy@.service" "$SERVICE_FILE"
+as_root sed -i "s|__SCRIPT_PATH__|$SCRIPT_PATH|" "$SERVICE_FILE"
+as_root install -m 644 "$SRC_DIR/99-usb-gcode.rules" /etc/udev/rules.d/99-usb-gcode.rules
+
+as_root touch "$STATE_DIR/manifest" "$LOG_FILE"
+as_root chmod 644 "$STATE_DIR/manifest" "$LOG_FILE"
 
 as_root systemctl daemon-reload
 as_root udevadm control --reload-rules
@@ -145,7 +193,10 @@ fi
 echo
 echo "============================================"
 echo "  Installation complete."
+echo "  Platform: $PLATFORM"
+echo "  Program:  $SCRIPT_PATH"
+echo "  Log:      $LOG_FILE"
+echo "  Target:   $KLIPPER_HOME/printer_data/gcodes/USB/"
 echo "  No package manager or network was used."
 echo "  Plug in a USB drive to test."
-echo "  Log: tail -f /var/log/usb-gcode-copy.log"
 echo "============================================"
