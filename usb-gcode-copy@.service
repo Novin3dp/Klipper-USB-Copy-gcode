@@ -4,6 +4,6 @@ After=network.target moonraker.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/bin/usb-gcode-copy.sh %I
+ExecStart=__SCRIPT_PATH__ %I
 RemainAfterExit=no
 TimeoutStartSec=1800
