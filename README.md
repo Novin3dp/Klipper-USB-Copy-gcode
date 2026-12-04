@@ -15,7 +15,7 @@ Insert a USB flash drive containing G-code files and the system automatically:
 - Uploads files through Moonraker `/server/files/upload`.
 - Shows transfer progress through a KlipperScreen or HelixScreen action prompt.
 - Optionally beeps when the transfer finishes.
-- Cleans up and unmounts the USB drive on exit.
+- Cleans up mounts created by the script and leaves OS-managed mounts alone.
 
 Destination:
 
@@ -97,7 +97,7 @@ The Moonraker client is implemented with Python's standard library, including st
 
 ### USB filesystem support
 
-The installer does not download filesystem packages. Availability depends on the CB1 kernel:
+The installer does not download filesystem packages. Availability depends on the target system's kernel:
 
 - FAT32: normally supported by the kernel.
 - exFAT: requires kernel exFAT support.
@@ -115,11 +115,11 @@ udev
 systemd usb-gcode-copy@.service
     ↓
 usb-gcode-copy.sh
-    ├─ read-only mount
+    ├─ reuse an existing OS mount, or mount read-only
     ├─ compare manifest
     ├─ Python standard-library HTTP upload to Moonraker
-    ├─ update KlipperScreen popup
-    └─ unmount and report result
+    ├─ update KlipperScreen / HelixScreen popup
+    └─ unmount only a mount created by this script
 ```
 
 Moonraker's upload endpoint is used instead of a normal `cp`, so Moonraker processes the G-code and its embedded thumbnail metadata.
@@ -129,7 +129,7 @@ USB subdirectories are preserved by default.
 ## Features
 
 - Automatic USB detection
-- Read-only mounting
+- Read-only mounting when the script owns the mount; reuse of OS-managed mounts
 - USB-only udev matching; internal mmcblk storage is not targeted
 - Preserves USB folder structure
 - Detects new and re-sliced/updated files
@@ -138,7 +138,7 @@ USB subdirectories are preserved by default.
 - Live KlipperScreen / HelixScreen action-prompt progress popup
 - Popups suppressed while printing
 - Optional completion beep
-- Guaranteed cleanup/unmount with `trap`
+- Mount cleanup with `trap`; OS-managed mounts are not unmounted
 - Supports `gcode gco gc g ufp bgcode`
 
 ## Configuration
@@ -157,11 +157,13 @@ Edit the configuration block at the top of the installed `usb-gcode-copy.sh`:
 | `BEEP_GPIO` | empty | GPIO used for completion beep |
 | `EXTENSIONS` | gcode gco gc g ufp bgcode | File extensions |
 
-For a buzzer on GPIO70:
+For a buzzer on GPIO70 on BTT Pi / CB1:
 
 ```bash
 sudo sed -i 's|^BEEP_GPIO=.*|BEEP_GPIO="70"|' /usr/local/bin/usb-gcode-copy.sh
 ```
+
+On FLY Mini Pad, edit `/data/usb-gcode-copy/usb-gcode-copy.sh` instead.
 
 The settings are read on the next USB insertion; no service reload is required.
 
